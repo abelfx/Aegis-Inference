@@ -1,4 +1,6 @@
 use tonic::{Request, Response, Status, transport::Server};
+use tokio::sync::{mpsc, oneshot};
+use std::time::Duration;
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -7,8 +9,16 @@ pub mod inference {
 use inference::inference_service_server::{InferenceService, InferenceServiceServer};
 use inference::{PredictRequest, PredictResponse};
 
-#[derive(Default)]
-pub struct MyInferenceProxy {}
+struct BatchRequest {
+    tensor_data: Vec<f32>,
+    response_channel: oneshot::Sender<Vec<f32>>,
+}
+
+#[derive(Clone)]
+pub struct MyInferenceProxy {
+    // channel to send batch requests to the batcher
+    request_tx: mpsc::Sender<BatchRequest>,
+}
 
 #[tonic::async_trait]
 impl InferenceService for MyInferenceProxy {
@@ -21,9 +31,17 @@ impl InferenceService for MyInferenceProxy {
 
         // extract struct from wrapper
         let req_data = request.into_inner();
+        let (tx, rx) = oneshot::channel();
 
-        // dummy inference logic: multiply input by 2
-        let result_data: Vec<f32> = req_data.tensor_data.iter().map(|x| x * 2.0).collect();
+        let batch_req = BatchRequest {
+            tensor_data: req_data.tensor_data,
+            response_channel: tx,
+        };
+
+        self.request_tx.send(batch_req).await.unwrap();
+
+        // wait for the response from the batcher
+        let result_data = rx.await.unwrap();
 
         // generate a response 
         let response = PredictResponse {
@@ -35,11 +53,76 @@ impl InferenceService for MyInferenceProxy {
     }
 }
 
+
+// background task that aggregates and processes requests
+async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
+    let mut current_batch = Vec::new();
+    let mut response_channels = Vec::new();
+    let mut input_sizes = Vec::new();
+
+    println!("Batch processor initialized and waiting for requests...");
+    
+    loop {
+        // enforce a max latency of 3 sec per batch window
+        let timeout_result = tokio::time::timeout(Duration::from_secs(3), request_rx.recv()).await;
+
+        let is_timeout = timeout_result.is_err();
+
+        match timeout_result {
+            Ok(Some(req)) => {
+                // aggregate incomign request data
+                input_sizes.push(req.tensor_data.len());
+                current_batch.extend(req.tensor_data);
+                response_channels.push(req.response_channel);
+            }
+            Ok(None) => break, // channel closed
+            Err(_) => {
+                // timeout reached, process the current batch
+                if response_channels.is_empty() {
+                    continue;
+                }
+            }
+        }
+
+        // process the batch (dummy processing here)
+        if response_channels.len() >= 2 || is_timeout {
+            println!("Processing batch of size: {}", response_channels.len());
+
+            let processed_batch: Vec<f32> = current_batch.iter().map(|x| x * 2.0).collect();
+
+            // split resulting tensor back into original sizes and dispatch
+            let mut start_index = 0;
+            for (channel, size) in response_channels.into_iter().zip(input_sizes.into_iter()) {
+                let client_result = processed_batch[start_index..start_index + size].to_vec();
+                let _ = channel.send(client_result);
+                start_index += size;
+            }
+
+            // reset for the next batch
+            current_batch.clear();
+            input_sizes = Vec::new();
+            response_channels = Vec::new();
+        }
+    }
+
+
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::1]:50051".parse()?;
 
-    let proxy = MyInferenceProxy::default();
+    // initialize mpsc channel for batching
+    let (tx, rx) = mpsc::channel(100);
+
+    tokio::spawn(async move {
+        run_batcher(rx).await;
+    });
+
+    let proxy = MyInferenceProxy {
+        request_tx: tx,
+    };
+
     println!("Inference Proxy listening on {}", addr);
 
     Server::builder()
