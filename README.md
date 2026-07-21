@@ -1,4 +1,4 @@
-# TensorGate: High-Throughput Inference Proxy
+## Aegis Inference Proxy
 
 A high-throughput, asynchronous gRPC proxy server designed to act as the front door for Machine Learning inference workloads. Built completely in Rust using tokio and tonic.
 
@@ -45,8 +45,3 @@ cargo run --bin client
 ```
 
 To see the Dynamic Batching in action, open two separate terminals and run the client command in both simultaneously. The server will catch both requests, aggregate them, process them as a single batch, and return the sliced results to both terminals.
-
-## Roadmap
-- [x] Milestone 1: Basic gRPC server accepting tensor data.
-- [x] Milestone 2: Implement dynamic request batching using MPSC and oneshot channels.
-- [ ] Milestone 3: Extract processing logic into a dedicated "Worker Node" microservice and load-balance batches across the network.
