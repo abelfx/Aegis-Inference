@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package Inference;
+
+// gRPC service and endpoints
+service InferenceService {
+  rpc Predict (PredictRequest) returns (PredictResponse);
+}
+
+// incoming request / tensor data
+message PredictRequest {
+  repeated float tensor_data = 1;
+}
+
+// outgoing response
+message PredictResponse{
+  repeated float tensor_data = 1;
+}
