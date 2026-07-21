@@ -1,4 +1,4 @@
-## Aegis Inference Proxy
+# Aegis Inference Proxy
 
 A high-throughput, asynchronous gRPC proxy server designed to act as the front door for Machine Learning inference workloads. Built completely in Rust using tokio and tonic.
 
