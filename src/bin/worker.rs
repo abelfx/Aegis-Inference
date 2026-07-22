@@ -37,6 +37,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::1]:50052".parse()?;
     let worker = GpuWorker::default();
 
+    println!("Worker Node listening on {}", addr);
+
     Server::builder()
         .add_service(InferenceServiceServer::new(worker))
         .serve(addr)

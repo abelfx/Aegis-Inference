@@ -1,6 +1,7 @@
 use tonic::{Request, Response, Status, transport::Server};
 use tokio::sync::{mpsc, oneshot};
 use std::time::Duration;
+use tonic::transport::Channel;
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -8,6 +9,7 @@ pub mod inference {
 
 use inference::inference_service_server::{InferenceService, InferenceServiceServer};
 use inference::{PredictRequest, PredictResponse};
+use inference::inference_service_client::InferenceServiceClient;
 
 struct BatchRequest {
     tensor_data: Vec<f32>,
@@ -55,7 +57,10 @@ impl InferenceService for MyInferenceProxy {
 
 
 // background task that aggregates and processes requests
-async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
+async fn run_batcher(
+    mut request_rx: mpsc::Receiver<BatchRequest>,
+    mut worker_client: InferenceServiceClient<Channel>
+) {
     let mut current_batch = Vec::new();
     let mut response_channels = Vec::new();
     let mut input_sizes = Vec::new();
@@ -88,7 +93,11 @@ async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
         if response_channels.len() >= 2 || is_timeout {
             println!("Processing batch of size: {}", response_channels.len());
 
-            let processed_batch: Vec<f32> = current_batch.iter().map(|x| x * 2.0).collect();
+            let request = tonic::Request::new(PredictRequest {
+                tensor_data: current_batch.clone(),
+            });
+            let worker_response = worker_client.predict(request).await.unwrap();
+            let processed_batch = worker_response.into_inner().tensor_data;
 
             // split resulting tensor back into original sizes and dispatch
             let mut start_index = 0;
@@ -112,11 +121,14 @@ async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::1]:50051".parse()?;
 
+    // establish a connection to the worker node
+    let worker_client = InferenceServiceClient::connect("http://[::1]:50052").await?;
+
     // initialize mpsc channel for batching
     let (tx, rx) = mpsc::channel(100);
 
     tokio::spawn(async move {
-        run_batcher(rx).await;
+        run_batcher(rx, worker_client).await;
     });
 
     let proxy = MyInferenceProxy {
