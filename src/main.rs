@@ -1,6 +1,7 @@
 use tonic::{Request, Response, Status, transport::Server};
 use tokio::sync::{mpsc, oneshot};
 use std::time::Duration;
+use tonic::transport::Channel;
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -8,6 +9,7 @@ pub mod inference {
 
 use inference::inference_service_server::{InferenceService, InferenceServiceServer};
 use inference::{PredictRequest, PredictResponse};
+use inference::inference_service_client::InferenceServiceClient;
 
 struct BatchRequest {
     tensor_data: Vec<f32>,
@@ -55,12 +57,17 @@ impl InferenceService for MyInferenceProxy {
 
 
 // background task that aggregates and processes requests
-async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
+async fn run_batcher(
+    mut request_rx: mpsc::Receiver<BatchRequest>,
+    mut worker_clients: Vec<InferenceServiceClient<Channel>>
+) {
     let mut current_batch = Vec::new();
     let mut response_channels = Vec::new();
     let mut input_sizes = Vec::new();
 
-    println!("Batch processor initialized and waiting for requests...");
+    let mut next_worker_index = 0;
+
+    println!("Batch processor ready. Connected to {} workers...", worker_clients.len());
     
     loop {
         // enforce a max latency of 3 sec per batch window
@@ -86,9 +93,20 @@ async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
 
         // process the batch (dummy processing here)
         if response_channels.len() >= 2 || is_timeout {
-            println!("Processing batch of size: {}", response_channels.len());
+            // Round Robin Algorithm
+            let worker_idx = next_worker_index;
+            println!("Forwarding batch of size {} to worker #{}", response_channels.len(), worker_idx + 1);
 
-            let processed_batch: Vec<f32> = current_batch.iter().map(|x| x * 2.0).collect();
+            let request = tonic::Request::new(PredictRequest {
+                tensor_data: current_batch.clone(),
+            });
+
+            let worker_client = &mut worker_clients[worker_idx];
+
+            let worker_response = worker_client.predict(request).await.unwrap();
+            let processed_batch = worker_response.into_inner().tensor_data;
+
+            next_worker_index = (next_worker_index + 1) % worker_clients.len();
 
             // split resulting tensor back into original sizes and dispatch
             let mut start_index = 0;
@@ -112,11 +130,33 @@ async fn run_batcher(mut request_rx: mpsc::Receiver<BatchRequest>) {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = "[::1]:50051".parse()?;
 
+    println!("Attempting to connect to worker nodes...");
+
+    let worker_ports = vec!["50052", "50053", "50054"];
+    let mut worker_clients = Vec::new();
+
+    for port in worker_ports {
+        let worker_addr = format!("http://[::1]:{}", port);
+        match InferenceServiceClient::connect(worker_addr).await {
+            Ok(client) => {
+                println!("Connected to worker node on port {}", port);
+                worker_clients.push(client);
+            }
+            Err(e) => {
+                println!("Failed to connect to worker node on port {}: {}", port, e);
+            }
+        }
+    }
+
+    // safety check: if all workers are offline, crash the proxy
+    if worker_clients.is_empty() {
+        panic!("FATAL: No worker nodes are available. Exiting...");
+    }
     // initialize mpsc channel for batching
     let (tx, rx) = mpsc::channel(100);
 
     tokio::spawn(async move {
-        run_batcher(rx).await;
+        run_batcher(rx, worker_clients).await;
     });
 
     let proxy = MyInferenceProxy {
