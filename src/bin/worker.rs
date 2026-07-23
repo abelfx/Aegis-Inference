@@ -40,9 +40,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         args[1].clone()
     } else {
         "50052".to_string()
-    }
+    };
 
-    let addr_str - format!("[::1]:{}", port);
+    let addr_str = format!("[::1]:{}", port);
     let addr = addr_str.parse()?;
 
     let worker = GpuWorker::default();
