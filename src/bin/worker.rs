@@ -34,10 +34,20 @@ impl InferenceService for GpuWorker {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let addr = "[::1]:50052".parse()?;
+    let args: Vec<String> = std::env::args().collect();
+    
+    let port = if args.len() > 1 {
+        args[1].clone()
+    } else {
+        "50052".to_string()
+    }
+
+    let addr_str - format!("[::1]:{}", port);
+    let addr = addr_str.parse()?;
+
     let worker = GpuWorker::default();
 
-    println!("Worker Node listening on {}", addr);
+    println!("GPU Worker Node listening on {}", addr);
 
     Server::builder()
         .add_service(InferenceServiceServer::new(worker))
