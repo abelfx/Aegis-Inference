@@ -1,7 +1,11 @@
 use tonic::{Request, Response, Status, transport::Server};
 use tokio::sync::{mpsc, oneshot};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tonic::transport::Channel;
+
+use tracing::{info};
+use metrics::{counter, histogram};
+use metrics_exporter_prometheus::PrometheusBuilder;
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -29,7 +33,12 @@ impl InferenceService for MyInferenceProxy {
         &self,
         request: Request<PredictRequest>,
     ) -> Result<Response<PredictResponse>, Status> {
-        println!("Got a request: {:?}", request);
+        
+        info!("Received a request from a client.");
+
+        counter!("proxy_requests_total").increment(1);
+
+        let start_time = Instant::now();
 
         // extract struct from wrapper
         let req_data = request.into_inner();
@@ -45,6 +54,10 @@ impl InferenceService for MyInferenceProxy {
         // wait for the response from the batcher
         let result_data = rx.await.unwrap();
 
+        let duration = start_time.elapsed().as_secs_f64();
+        histogram!("proxy_request_duration_seconds").record(duration);
+        info!("Request processed in {:.3} seconds.", duration);
+
         // generate a response 
         let response = PredictResponse {
             tensor_data: result_data,
@@ -54,7 +67,6 @@ impl InferenceService for MyInferenceProxy {
 
     }
 }
-
 
 // background task that aggregates and processes requests
 async fn run_batcher(
@@ -67,7 +79,7 @@ async fn run_batcher(
 
     let mut next_worker_index = 0;
 
-    println!("Batch processor ready. Connected to {} workers...", worker_clients.len());
+    info!("Batch process ready, Connected to {} workers.", worker_clients.len());
     
     loop {
         // enforce a max latency of 3 sec per batch window
@@ -95,7 +107,9 @@ async fn run_batcher(
         if response_channels.len() >= 2 || is_timeout {
             // Round Robin Algorithm
             let worker_idx = next_worker_index;
-            println!("Forwarding batch of size {} to worker #{}", response_channels.len(), worker_idx + 1);
+
+            info!("Dispatching batch of {} items to worker node #{}", response_channels.len(), worker_idx + 1);
+            histogram!("proxy_batch_size").record(current_batch.len() as f64);
 
             let request = tonic::Request::new(PredictRequest {
                 tensor_data: current_batch.clone(),
@@ -128,9 +142,19 @@ async fn run_batcher(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+    tracing_subscriber::fmt::init();
+
+    PrometheusBuilder::new()
+        .with_http_listener(([0, 0, 0, 0], 9090))
+        .install()
+        .expect("failed to install Prometheus recorder");
+    
+    info!("Metrics server running on http://localhost:9090/metrics");
+
     let addr = "[::1]:50051".parse()?;
 
-    println!("Attempting to connect to worker nodes...");
+    info!("Attempting to connect to worker nodes...");
 
     let worker_ports = vec!["50052", "50053", "50054"];
     let mut worker_clients = Vec::new();
@@ -139,11 +163,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let worker_addr = format!("http://[::1]:{}", port);
         match InferenceServiceClient::connect(worker_addr).await {
             Ok(client) => {
-                println!("Connected to worker node on port {}", port);
+                info!("Connected to worker node on port {}", port);
                 worker_clients.push(client);
             }
             Err(e) => {
-                println!("Failed to connect to worker node on port {}: {}", port, e);
+                info!("Failed to connect to worker node on port {}: {}", port, e);
             }
         }
     }
@@ -163,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         request_tx: tx,
     };
 
-    println!("Inference Proxy listening on {}", addr);
+    info!("Inference Proxy listening on {}", addr);
 
     Server::builder()
         .add_service(InferenceServiceServer::new(proxy))
