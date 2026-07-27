@@ -21,6 +21,7 @@ impl MyInferenceProxy {
         }
     }
 }
+
 #[tonic::async_trait]
 impl InferenceService for MyInferenceProxy {
     // function called when a client calls the "Predict" endpoint
