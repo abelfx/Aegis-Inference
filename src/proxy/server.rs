@@ -1,6 +1,6 @@
 use tonic::{Request, Response, Status};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{info};
+use tracing::{info, error};
 use metrics::{counter, histogram};
 use std::time::{Duration, Instant};
 use super::BatchRequest;
@@ -43,10 +43,18 @@ impl InferenceService for MyInferenceProxy {
             response_channel: tx,
         };
 
-        self.request_tx.send(batch_req).await.unwrap();
+        if let Err(_) = self.request_tx.send(batch_req).await {
+            tracing::error!("Failed to send request to batcher. Batcher might be down.");
+            return Err(Status::internal("Internal Server Error: Router Offline."));
+        }
 
-        // wait for the response from the batcher
-        let result_data = rx.await.unwrap();
+        let result_data = match rx.await {
+            Ok(data) => data,
+            Err(_) => {
+                tracing::error!("Failed to receive response: GPU Worker failed to process batch.");
+                return Err(Status::internal("Internal Server Error: GPU Processing Failed."));
+            }
+        };
 
         let duration = start_time.elapsed().as_secs_f64();
         histogram!("proxy_request_duration_seconds").record(duration);
