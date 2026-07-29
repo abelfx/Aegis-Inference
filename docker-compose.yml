@@ -1,0 +1,32 @@
+services:
+  worker-1:
+    build: .
+    command: ["worker"]
+    environment:
+      WORKER_LISTEN_ADDR: "0.0.0.0:50052"
+
+  worker-2:
+    build: .
+    command: ["worker"]
+    environment:
+      WORKER_LISTEN_ADDR: "0.0.0.0:50052"
+
+  worker-3:
+    build: .
+    command: ["worker"]
+    environment:
+      WORKER_LISTEN_ADDR: "0.0.0.0:50052"
+
+  proxy:
+    build: .
+    command: ["inference_proxy"]
+    environment:
+      PROXY_LISTEN_ADDR: "0.0.0.0:50051"
+      WORKER_ADDRESSES: "http://worker-1:50052,http://worker-2:50052,http://worker-3:50052"
+    ports:
+      - "50051:50051"
+      - "9090:9090"
+    depends_on:
+      - worker-1
+      - worker-2
+      - worker-3
