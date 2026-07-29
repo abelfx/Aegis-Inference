@@ -1,8 +1,8 @@
-use tokio::sync::mpsc;
-use std::time::Duration;
-use tracing::{info, error};
 use metrics::histogram;
+use std::time::Duration;
+use tokio::sync::mpsc;
 use tonic::transport::Channel;
+use tracing::{error, info};
 
 use super::BatchRequest;
 use crate::inference::PredictRequest;
@@ -11,12 +11,15 @@ use crate::inference::inference_service_client::InferenceServiceClient;
 // background task that aggregates and processes requests
 pub async fn run_batcher(
     mut request_rx: mpsc::Receiver<BatchRequest>,
-    worker_clients: Vec<InferenceServiceClient<Channel>>
+    worker_clients: Vec<InferenceServiceClient<Channel>>,
 ) {
     let mut next_worker_index = 0;
-    
-    info!("Continuous Batch processor ready. Connected to {} workers.", worker_clients.len());
-    
+
+    info!(
+        "Continuous Batch processor ready. Connected to {} workers.",
+        worker_clients.len()
+    );
+
     loop {
         let first_req = match request_rx.recv().await {
             Some(req) => req,
@@ -28,8 +31,8 @@ pub async fn run_batcher(
 
         while let Ok(req) = request_rx.try_recv() {
             current_requests.push(req);
-            
-            // Optional: Cap the batch size to protect the GPU 
+
+            // Optional: Cap the batch size to protect the GPU
             if current_requests.len() >= 32 {
                 break;
             }
@@ -40,10 +43,14 @@ pub async fn run_batcher(
 
         let worker_idx = next_worker_index;
         next_worker_index = (next_worker_index + 1) % worker_clients.len();
-        
+
         let mut worker_client = worker_clients[worker_idx].clone();
 
-        info!("Dispatching batch of {} requests to worker node #{}", batch_size, worker_idx + 1);
+        info!(
+            "Dispatching batch of {} requests to worker node #{}",
+            batch_size,
+            worker_idx + 1
+        );
 
         tokio::spawn(async move {
             let mut aggregated_tensor = Vec::new();
@@ -64,10 +71,11 @@ pub async fn run_batcher(
             match worker_client.predict(request).await {
                 Ok(worker_response) => {
                     let processed_batch = worker_response.into_inner().tensor_data;
-                    
+
                     let mut start_index = 0;
                     for (channel, size) in response_channels.into_iter().zip(input_sizes) {
-                        let client_result = processed_batch[start_index..start_index + size].to_vec();
+                        let client_result =
+                            processed_batch[start_index..start_index + size].to_vec();
                         let _ = channel.send(client_result);
                         start_index += size;
                     }
@@ -86,11 +94,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_tensor_aggregation_logic() {
-        let input_tensors = vec![
-            vec![1.0, 2.0],
-            vec![3.0, 4.0, 5.0],
-            vec![6.0],
-        ];
+        let input_tensors = vec![vec![1.0, 2.0], vec![3.0, 4.0, 5.0], vec![6.0]];
 
         let mut aggregated_tensor = Vec::new();
         let mut input_sizes = Vec::new();
@@ -102,6 +106,5 @@ mod tests {
 
         assert_eq!(aggregated_tensor, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         assert_eq!(input_sizes, vec![2, 3, 1]);
-
     }
 }
