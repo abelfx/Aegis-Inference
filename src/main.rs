@@ -36,18 +36,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker_addrs_str = std::env::var("WORKER_ADDRESSES")
         .unwrap_or_else(|_| "http://[::1]:50052,http://[::1]:50053,http://[::1]:50054".to_string());
     
-    let worker_addrs: Vec<&str> = worker_addrs_str.split(',').collect();
+    let worker_addrs: Vec<&str> = worker_addrs_str
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    
     let mut worker_clients = Vec::new();
 
     for addr_str in worker_addrs {
-        let addr_str = addr_str.trim();
-        match InferenceServiceClient::connect(addr_str.to_string()).await {
-            Ok(client) => {
-                info!("Connected to worker node at {}", addr_str);
-                worker_clients.push(client);
-            }
-            Err(e) => {
-                warn!("Failed to connect to worker at {}: {}", addr_str, e);
+        let mut attempts = 0;
+        loop {
+            match InferenceServiceClient::connect(addr_str.to_string()).await {
+                Ok(client) => {
+                    info!("Connected to worker node at {}", addr_str);
+                    worker_clients.push(client);
+                    break;
+                }
+                Err(e) => {
+                    attempts += 1;
+                    if attempts >= 5 {
+                        warn!("Gave up connecting to worker at {}: {}", addr_str, e);
+                        break;
+                    }
+                    warn!("Worker {} not ready yet. Retrying in 2 seconds...", addr_str);
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
             }
         }
     }

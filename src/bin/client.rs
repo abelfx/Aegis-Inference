@@ -9,7 +9,9 @@ use inference::PredictRequest;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Connecting to the Inference Proxy server...");
 
-    let mut client = InferenceServiceClient::connect("http://0.0.0.0:50051").await?;
+    let proxy_addr = std::env::var("PROXY_ADDRESS")
+        .unwrap_or_else(|_| "http://[::1]:50051".to_string());
+    let mut client = InferenceServiceClient::connect(proxy_addr).await?;
 
     // dummy data to be sent to the server for inference
     let my_data = vec![1.0, 2.0, 3.0, 4.0];
