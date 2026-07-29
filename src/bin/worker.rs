@@ -1,4 +1,4 @@
-use tonic::{transport::Server, Request, Response, Status};
+use tonic::{Request, Response, Status, transport::Server};
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -15,15 +15,17 @@ impl InferenceService for GpuWorker {
         &self,
         request: Request<PredictRequest>,
     ) -> Result<Response<PredictResponse>, Status> {
-        
         let req_data = request.into_inner();
 
-        println!("Worker Node received a batch of {} items to process!", req_data.tensor_data.len());
+        println!(
+            "Worker Node received a batch of {} items to process!",
+            req_data.tensor_data.len()
+        );
 
         // here you would call your GPU inference code / dummy for now
-        let result_data: Vec<f32> = req_data.tensor_data.iter().map(|x| x * 2.0).collect(); 
+        let result_data: Vec<f32> = req_data.tensor_data.iter().map(|x| x * 2.0).collect();
 
-        // generate a response 
+        // generate a response
         let response = PredictResponse {
             tensor_data: result_data,
         };
@@ -35,15 +37,17 @@ impl InferenceService for GpuWorker {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    
+
     let port = if args.len() > 1 {
         args[1].clone()
     } else {
         "50052".to_string()
     };
 
-    let addr_str = format!("[::1]:{}", port);
-    let addr = addr_str.parse()?;
+    let listen_addr =
+        std::env::var("WORKER_LISTEN_ADDR").unwrap_or_else(|_| format!("[::1]:{}", port));
+
+    let addr = listen_addr.parse()?;
 
     let worker = GpuWorker::default();
 

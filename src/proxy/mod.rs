@@ -1,7 +1,7 @@
 use tokio::sync::oneshot;
 
-pub mod server;
 pub mod batcher;
+pub mod server;
 
 pub struct BatchRequest {
     pub tensor_data: Vec<f32>,
