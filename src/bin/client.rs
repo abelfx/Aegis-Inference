@@ -2,15 +2,15 @@ pub mod inference {
     tonic::include_proto!("inference");
 }
 
-use inference::inference_service_client::InferenceServiceClient;
 use inference::PredictRequest;
+use inference::inference_service_client::InferenceServiceClient;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Connecting to the Inference Proxy server...");
 
-    let proxy_addr = std::env::var("PROXY_ADDRESS")
-        .unwrap_or_else(|_| "http://[::1]:50051".to_string());
+    let proxy_addr =
+        std::env::var("PROXY_ADDRESS").unwrap_or_else(|_| "http://[::1]:50051".to_string());
     let mut client = InferenceServiceClient::connect(proxy_addr).await?;
 
     // dummy data to be sent to the server for inference
@@ -24,7 +24,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let response = client.predict(request).await?;
 
-    println!("Received response from the server: {:?}", response.into_inner().tensor_data);
+    println!(
+        "Received response from the server: {:?}",
+        response.into_inner().tensor_data
+    );
 
     Ok(())
 }

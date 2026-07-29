@@ -1,28 +1,27 @@
-use tonic::transport::Server;
-use tokio::sync::mpsc;
-use tracing::{info, warn, error};
 use metrics_exporter_prometheus::PrometheusBuilder;
+use tokio::sync::mpsc;
+use tonic::transport::Server;
+use tracing::{error, info, warn};
 
 pub mod proxy;
 pub mod inference {
     tonic::include_proto!("inference");
 }
 
-use inference::inference_service_server::InferenceServiceServer;
 use inference::inference_service_client::InferenceServiceClient;
-use proxy::server::MyInferenceProxy;
+use inference::inference_service_server::InferenceServiceServer;
 use proxy::batcher::run_batcher;
+use proxy::server::MyInferenceProxy;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-
     tracing_subscriber::fmt::init();
 
     PrometheusBuilder::new()
         .with_http_listener(([0, 0, 0, 0], 9090))
         .install()
         .expect("failed to install Prometheus recorder");
-    
+
     info!("Metrics server running on http://localhost:9090/metrics");
 
     // Read from environment variable, fallback to localhost for local dev
@@ -35,13 +34,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Read worker addresses from env var (comma-separated), fallback for local dev
     let worker_addrs_str = std::env::var("WORKER_ADDRESSES")
         .unwrap_or_else(|_| "http://[::1]:50052,http://[::1]:50053,http://[::1]:50054".to_string());
-    
+
     let worker_addrs: Vec<&str> = worker_addrs_str
         .split(',')
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect();
-    
+
     let mut worker_clients = Vec::new();
 
     for addr_str in worker_addrs {
@@ -59,7 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         warn!("Gave up connecting to worker at {}: {}", addr_str, e);
                         break;
                     }
-                    warn!("Worker {} not ready yet. Retrying in 2 seconds...", addr_str);
+                    warn!(
+                        "Worker {} not ready yet. Retrying in 2 seconds...",
+                        addr_str
+                    );
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
             }
@@ -86,6 +88,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .add_service(InferenceServiceServer::new(proxy))
         .serve(addr)
         .await?;
-    
+
     Ok(())
 }
