@@ -1,9 +1,9 @@
-use tonic::{Request, Response, Status};
-use tokio::sync::{mpsc, oneshot};
-use tracing::{info, error};
-use metrics::{counter, histogram};
-use std::time::{Duration, Instant};
 use super::BatchRequest;
+use metrics::{counter, histogram};
+use std::time::Instant;
+use tokio::sync::{mpsc, oneshot};
+use tonic::{Request, Response, Status};
+use tracing::info;
 
 use crate::inference::inference_service_server::InferenceService;
 use crate::inference::{PredictRequest, PredictResponse};
@@ -16,9 +16,7 @@ pub struct MyInferenceProxy {
 
 impl MyInferenceProxy {
     pub fn new(request_tx: mpsc::Sender<BatchRequest>) -> Self {
-        Self {
-            request_tx,
-        }
+        Self { request_tx }
     }
 }
 #[tonic::async_trait]
@@ -28,7 +26,6 @@ impl InferenceService for MyInferenceProxy {
         &self,
         request: Request<PredictRequest>,
     ) -> Result<Response<PredictResponse>, Status> {
-        
         info!("Received a request from a client.");
         counter!("proxy_requests_total").increment(1);
 
@@ -43,7 +40,7 @@ impl InferenceService for MyInferenceProxy {
             response_channel: tx,
         };
 
-        if let Err(_) = self.request_tx.send(batch_req).await {
+        if self.request_tx.send(batch_req).await.is_err() {
             tracing::error!("Failed to send request to batcher. Batcher might be down.");
             return Err(Status::internal("Internal Server Error: Router Offline."));
         }
@@ -52,7 +49,9 @@ impl InferenceService for MyInferenceProxy {
             Ok(data) => data,
             Err(_) => {
                 tracing::error!("Failed to receive response: GPU Worker failed to process batch.");
-                return Err(Status::internal("Internal Server Error: GPU Processing Failed."));
+                return Err(Status::internal(
+                    "Internal Server Error: GPU Processing Failed.",
+                ));
             }
         };
 
@@ -60,12 +59,11 @@ impl InferenceService for MyInferenceProxy {
         histogram!("proxy_request_duration_seconds").record(duration);
         info!("Request processed in {:.3} seconds.", duration);
 
-        // generate a response 
+        // generate a response
         let response = PredictResponse {
             tensor_data: result_data,
         };
 
         Ok(Response::new(response))
-
     }
 }
