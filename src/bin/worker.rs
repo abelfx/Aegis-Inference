@@ -42,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "50052".to_string()
     };
 
-    let addr_str = format!("[::1]:{}", port);
+    let addr_str = format!("0.0.0.0:{}", port);
     let addr = addr_str.parse()?;
 
     let worker = GpuWorker::default();
