@@ -25,29 +25,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     
     info!("Metrics server running on http://localhost:9090/metrics");
 
-    let addr = "[::1]:50051".parse()?;
+    // Read from environment variable, fallback to localhost for local dev
+    let addr = std::env::var("PROXY_LISTEN_ADDR")
+        .unwrap_or_else(|_| "[::1]:50051".to_string())
+        .parse()?;
 
     info!("Attempting to connect to worker nodes...");
 
-    let worker_ports = vec!["50052", "50053", "50054"];
+    // Read worker addresses from env var (comma-separated), fallback for local dev
+    let worker_addrs_str = std::env::var("WORKER_ADDRESSES")
+        .unwrap_or_else(|_| "http://[::1]:50052,http://[::1]:50053,http://[::1]:50054".to_string());
+    
+    let worker_addrs: Vec<&str> = worker_addrs_str.split(',').collect();
     let mut worker_clients = Vec::new();
 
-    for port in worker_ports {
-        let worker_addr = format!("http://[::1]:{}", port);
-        match InferenceServiceClient::connect(worker_addr).await {
+    for addr_str in worker_addrs {
+        let addr_str = addr_str.trim();
+        match InferenceServiceClient::connect(addr_str.to_string()).await {
             Ok(client) => {
-                info!("Connected to worker node on port {}", port);
+                info!("Connected to worker node at {}", addr_str);
                 worker_clients.push(client);
             }
             Err(e) => {
-                info!("Failed to connect to worker node on port {}: {}", port, e);
+                warn!("Failed to connect to worker at {}: {}", addr_str, e);
             }
         }
     }
 
     // safety check: if all workers are offline, crash the proxy
     if worker_clients.is_empty() {
-        panic!("FATAL: No worker nodes are available. Exiting...");
+        error!("FATAL: No worker nodes are available. Exiting...");
+        panic!("No workers online");
     }
     // initialize mpsc channel for batching
     let (tx, rx) = mpsc::channel(100);
