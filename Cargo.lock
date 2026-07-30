@@ -475,6 +475,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "prost",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tonic-build",
  "tracing",

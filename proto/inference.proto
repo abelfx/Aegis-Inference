@@ -5,6 +5,7 @@ package Inference;
 // gRPC service and endpoints
 service InferenceService {
   rpc Predict (PredictRequest) returns (PredictResponse);
+  rpc PredictStream (PredictRequest) returns (stream StreamChunk);
 }
 
 // incoming request / tensor data
@@ -15,4 +16,10 @@ message PredictRequest {
 // outgoing response
 message PredictResponse{
   repeated float tensor_data = 1;
+}
+
+// stream message
+message StreamChunk {
+  repeated float tensor_data = 1;
+  bool is_final = 2;
 }

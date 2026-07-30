@@ -76,11 +76,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // initialize mpsc channel for batching
     let (tx, rx) = mpsc::channel(100);
 
+    let proxy_workers = worker_clients.clone();
     tokio::spawn(async move {
         run_batcher(rx, worker_clients).await;
     });
 
-    let proxy = MyInferenceProxy::new(tx);
+    let proxy = MyInferenceProxy::new(tx, proxy_workers);
 
     info!("Inference Proxy listening on {}", addr);
 
