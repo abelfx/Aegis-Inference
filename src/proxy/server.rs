@@ -71,6 +71,8 @@ impl InferenceService for MyInferenceProxy {
         // generate a response
         let response = PredictResponse {
             tensor_data: result_data,
+            shm_name: "".to_string(),
+            shm_size: 0,
         };
 
         Ok(Response::new(response))

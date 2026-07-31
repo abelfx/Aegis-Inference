@@ -3,6 +3,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tonic::transport::Channel;
 use tracing::{error, info};
+use shared_memory::*;
 
 use super::BatchRequest;
 use crate::inference::PredictRequest;
@@ -63,14 +64,57 @@ pub async fn run_batcher(
                 response_channels.push(req.response_channel);
             }
 
-            let request = tonic::Request::new(PredictRequest {
-                tensor_data: aggregated_tensor,
-            });
+            // Zero-Copy Optimization
+            let bytes_size = aggregated_tensor.len() * std::mem::size_of::<f32>();
+            
+            let request = match ShmemConf::new().size(bytes_size).create() {
+                Ok(mut shmem) => {
+                    shmem.set_owner(false); // We drop it here, but keep the OS block alive
+                    let shm_name = shmem.get_os_id().to_string();
+                    unsafe {
+                        let ptr = shmem.as_ptr() as *mut f32;
+                        std::ptr::copy_nonoverlapping(aggregated_tensor.as_ptr(), ptr, aggregated_tensor.len());
+                    }
+                    tonic::Request::new(PredictRequest {
+                        tensor_data: vec![], // Empty payload!
+                        shm_name,
+                        shm_size: bytes_size as u64,
+                    })
+                }
+                Err(e) => {
+                    error!("Failed to create shared memory (fallback to network): {}", e);
+                    tonic::Request::new(PredictRequest {
+                        tensor_data: aggregated_tensor.clone(),
+                        shm_name: "".to_string(),
+                        shm_size: 0,
+                    })
+                }
+            };
 
             // Send to worker and wait inside this isolated background task
             match worker_client.predict(request).await {
                 Ok(worker_response) => {
-                    let processed_batch = worker_response.into_inner().tensor_data;
+                    let resp = worker_response.into_inner();
+                    
+                    let processed_batch = if !resp.shm_name.is_empty() {
+                        // Re-open shared memory
+                        let mut result = vec![0.0; aggregated_tensor.len()];
+                        match ShmemConf::new().os_id(&resp.shm_name).open() {
+                            Ok(mut shmem) => {
+                                shmem.set_owner(true); // Take ownership so it gets deleted on drop
+                                unsafe {
+                                    let ptr = shmem.as_ptr() as *const f32;
+                                    std::ptr::copy_nonoverlapping(ptr, result.as_mut_ptr(), aggregated_tensor.len());
+                                }
+                            }
+                            Err(e) => {
+                                error!("Failed to re-open shared memory: {}", e);
+                            }
+                        }
+                        result
+                    } else {
+                        resp.tensor_data
+                    };
 
                     let mut start_index = 0;
                     for (channel, size) in response_channels.into_iter().zip(input_sizes) {
