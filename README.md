@@ -1,47 +1,75 @@
-# Aegis Inference Proxy
+# Aegis Inference
 
-A high-throughput, asynchronous gRPC proxy server designed to act as the front door for Machine Learning inference workloads. Built completely in Rust using tokio and tonic.
+A high-performance, distributed AI inference proxy and load balancer written in Rust.
 
-## Architecture & Concept
+Aegis Inference is designed to sit between client applications and GPU worker nodes, handling request batching, load balancing, streaming, and zero-copy memory transfers to maximize GPU utilization and minimize latency.
 
-In production AI environments, sending individual requests to a GPU is highly inefficient. GPUs are designed for massive parallel processing and require batched data. 
+## Architecture Highlights
 
-This proxy solves that by decoupling incoming user requests from the execution hardware:
-1. gRPC Interface: Clients send tensor data (lists of floats) via fast, compressed Protocol Buffers.
-2. Dynamic Request Batching: The proxy catches concurrent requests and routes them into an mpsc (Multi-Producer, Single-Consumer) channel.
-3. Async Background Loop: A dedicated tokio::spawn task aggregates incoming tensors until a max batch size is met, OR a latency timeout (e.g., 3 seconds) is reached.
-4. Result Dispatching: The concatenated batch is processed, and the results are perfectly sliced and returned to the exact clients who requested them via oneshot channels.
-
-## Technology Stack
-* Language: Rust (Edition 2024)
-* Async Runtime: tokio
-* RPC Framework: tonic (gRPC)
-* Serialization: Protocol Buffers (prost)
+- **Dynamic & Continuous Batching**: Aggregates concurrent client requests into optimal batch sizes in real-time, utilizing a rolling queue to prevent static timeout bottlenecks.
+- **Multi-Worker Load Balancing**: Distributes inference workloads across a pool of connected GPU worker nodes using a Round-Robin routing strategy.
+- **Server-Side Streaming**: Supports direct, batcher-bypassed streaming responses (e.g., for LLM token generation) directly from the worker to the client.
+- **Zero-Copy Shared Memory**: Leverages POSIX Shared Memory to pass massive tensor payloads directly to local worker nodes in-memory, eliminating gRPC serialization and network transfer overhead.
+- **Observability**: Built-in Prometheus metrics exporter (`/metrics`) and asynchronous non-blocking logging via the `tracing` ecosystem.
+- **High Concurrency**: Built entirely on the `tokio` asynchronous runtime and `tonic` gRPC framework.
 
 ## Getting Started
 
 ### Prerequisites
-Because this project compiles Protocol Buffers, you must have the protoc compiler installed on your system.
 
-Debian/Ubuntu:
-```bash
-sudo apt update
-sudo apt install protobuf-compiler
-```
+- Rust (1.70+)
+- Protocol Buffers Compiler (`protoc`)
+- Docker & Docker Compose (optional, for containerized deployment)
 
-### Running the Server
-To start the Inference Proxy server, run:
-```bash
-cargo run
-```
-The server will initialize the background batching processor and begin listening on [::1]:50051.
+### Local Development
 
-### Running the Test Client
-This repository includes a built-in dummy client to test the gRPC connection and batching logic. 
+1. **Start a GPU Worker Node:**
+   ```bash
+   cargo run --bin worker
+   ```
+   *By default, the worker listens on `[::1]:50052`.*
 
-While the server is running, open a separate terminal and run:
-```bash
-cargo run --bin client
-```
+2. **Start the Inference Proxy:**
+   ```bash
+   cargo run --bin inference_proxy
+   ```
+   *The proxy will connect to the worker and listen for client requests on `[::1]:50051`. Prometheus metrics are exposed on `0.0.0.0:9000`.*
 
-To see the Dynamic Batching in action, open two separate terminals and run the client command in both simultaneously. The server will catch both requests, aggregate them, process them as a single batch, and return the sliced results to both terminals.
+3. **Run the Test Client:**
+   ```bash
+   cargo run --bin client
+   ```
+   *The client will dispatch requests to the proxy to validate standard batching and streaming endpoints.*
+
+### Docker Deployment
+
+The project includes a multi-stage `Dockerfile` and a `docker-compose.yml` configuration for seamless containerized orchestration.
+
+1. **Build and spin up the cluster:**
+   ```bash
+   docker-compose up --build -d
+   ```
+
+2. **Cluster Topology:**
+   - **proxy**: Exposed on port `50051` (gRPC) and `9000` (Prometheus Metrics).
+   - **worker-1**: Internal worker node.
+   - **worker-2**: Internal worker node.
+
+3. **View Logs:**
+   ```bash
+   docker-compose logs -f proxy
+   ```
+
+4. **Tear down the cluster:**
+   ```bash
+   docker-compose down
+   ```
+
+## CI/CD Pipeline
+
+The repository enforces strict quality checks via GitHub Actions. On every push and pull request to the `main` branch, the CI pipeline automatically:
+- Formats the codebase (`cargo fmt --all -- --check`)
+- Lints with strict warnings (`cargo clippy --all-targets --all-features`)
+- Executes the test suite (`cargo test`)
+
+Future development focuses on transforming the core engine into a production-ready Vector Embeddings API (RAG Engine) utilizing ONNX Runtime, fronted by an Axum REST HTTP layer.
