@@ -3,6 +3,8 @@ use std::pin::Pin;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::Stream;
 use std::time::Duration;
+use shared_memory::*;
+use tracing::info;
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -21,20 +23,47 @@ impl InferenceService for GpuWorker {
     ) -> Result<Response<PredictResponse>, Status> {
         let req_data = request.into_inner();
 
-        println!(
-            "Worker Node received a batch of {} items to process!",
-            req_data.tensor_data.len()
-        );
+        if !req_data.shm_name.is_empty() {
+            info!("Worker Node received ZERO-COPY request via shared memory: {}", req_data.shm_name);
+            
+            let shmem = ShmemConf::new().os_id(&req_data.shm_name).open().map_err(|e| {
+                Status::internal(format!("Failed to open shared memory: {}", e))
+            })?; // Consumer just opens the existing shmem.
 
-        // here you would call your GPU inference code / dummy for now
-        let result_data: Vec<f32> = req_data.tensor_data.iter().map(|x| x * 2.0).collect();
+            let num_elements = req_data.shm_size as usize / std::mem::size_of::<f32>();
+            
+            // Process in-place! True zero-copy!
+            unsafe {
+                let ptr = shmem.as_ptr() as *mut f32;
+                let slice = std::slice::from_raw_parts_mut(ptr, num_elements);
+                for x in slice.iter_mut() {
+                    *x *= 2.0;
+                }
+            }
 
-        // generate a response
-        let response = PredictResponse {
-            tensor_data: result_data,
-        };
+            let response = PredictResponse {
+                tensor_data: vec![],
+                shm_name: req_data.shm_name,
+                shm_size: req_data.shm_size,
+            };
 
-        Ok(Response::new(response))
+            Ok(Response::new(response))
+        } else {
+            info!(
+                "Worker Node received a regular network batch of {} items to process!",
+                req_data.tensor_data.len()
+            );
+
+            let result_data: Vec<f32> = req_data.tensor_data.iter().map(|x| x * 2.0).collect();
+
+            let response = PredictResponse {
+                tensor_data: result_data,
+                shm_name: "".to_string(),
+                shm_size: 0,
+            };
+
+            Ok(Response::new(response))
+        }
     }
 
     type PredictStreamStream = Pin<Box<dyn Stream<Item = Result<StreamChunk, Status>> + Send>>;
@@ -77,6 +106,9 @@ impl InferenceService for GpuWorker {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // initialize tracing
+    tracing_subscriber::fmt::init();
+
     let args: Vec<String> = std::env::args().collect();
 
     let port = if args.len() > 1 {
@@ -92,7 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let worker = GpuWorker::default();
 
-    println!("GPU Worker Node listening on {}", addr);
+    info!("GPU Worker Node listening on {}", addr);
 
     Server::builder()
         .add_service(InferenceServiceServer::new(worker))

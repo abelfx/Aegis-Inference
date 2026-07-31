@@ -20,6 +20,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let request = tonic::Request::new(PredictRequest {
         tensor_data: my_data,
+        shm_name: "".to_string(),
+        shm_size: 0,
     });
 
     let mut stream = client.predict_stream(request).await?.into_inner();
