@@ -11,6 +11,7 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 metrics = "0.22"
 metrics-exporter-prometheus = "0.13"
+tokio-stream = "0.1"
 
 [build-dependencies]
 tonic-build = "0.11"

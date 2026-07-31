@@ -2,21 +2,30 @@ use super::BatchRequest;
 use metrics::{counter, histogram};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, transport::Channel};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tracing::info;
 
 use crate::inference::inference_service_server::InferenceService;
-use crate::inference::{PredictRequest, PredictResponse};
+use crate::inference::inference_service_client::InferenceServiceClient;
+use crate::inference::{PredictRequest, PredictResponse, StreamChunk};
 
 #[derive(Clone)]
 pub struct MyInferenceProxy {
     // channel to send batch requests to the batcher
     request_tx: mpsc::Sender<BatchRequest>,
+    worker_clients: Vec<InferenceServiceClient<Channel>>,
+    next_worker_index: Arc<AtomicUsize>,
 }
 
 impl MyInferenceProxy {
-    pub fn new(request_tx: mpsc::Sender<BatchRequest>) -> Self {
-        Self { request_tx }
+    pub fn new(request_tx: mpsc::Sender<BatchRequest>, worker_clients: Vec<InferenceServiceClient<Channel>>) -> Self {
+        Self { 
+            request_tx, 
+            worker_clients,
+            next_worker_index: Arc::new(AtomicUsize::new(0))
+        }
     }
 }
 #[tonic::async_trait]
@@ -65,5 +74,27 @@ impl InferenceService for MyInferenceProxy {
         };
 
         Ok(Response::new(response))
+    }
+
+    type PredictStreamStream = tonic::Streaming<StreamChunk>;
+
+    async fn predict_stream(
+        &self,
+        request: Request<PredictRequest>,
+    ) -> Result<Response<Self::PredictStreamStream>, Status> {
+        info!("Received a STREAMING request from a client.");
+        
+        if self.worker_clients.is_empty() {
+            return Err(Status::internal("No workers available"));
+        }
+
+        let idx = self.next_worker_index.fetch_add(1, Ordering::Relaxed) % self.worker_clients.len();
+        let mut worker_client = self.worker_clients[idx].clone();
+
+        info!("Forwarding streaming request directly to worker #{}...", idx + 1);
+
+        let response = worker_client.predict_stream(request).await?;
+
+        Ok(response)
     }
 }
