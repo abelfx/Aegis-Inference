@@ -26,7 +26,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Receiving streaming response...");
     while let Some(chunk) = stream.message().await? {
-        println!("Got chunk: {:?} (is_final: {})", chunk.tensor_data, chunk.is_final);
+        println!(
+            "Got chunk: {:?} (is_final: {})",
+            chunk.tensor_data, chunk.is_final
+        );
     }
 
     Ok(())

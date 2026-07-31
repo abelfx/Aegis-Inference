@@ -1,4 +1,4 @@
-use tokio::sync::{oneshot, mpsc};
+use tokio::sync::{mpsc, oneshot};
 
 pub mod batcher;
 pub mod server;

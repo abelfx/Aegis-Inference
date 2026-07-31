@@ -1,8 +1,8 @@
-use tonic::{Request, Response, Status, transport::Server};
 use std::pin::Pin;
-use tokio_stream::wrappers::ReceiverStream;
-use tokio_stream::Stream;
 use std::time::Duration;
+use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::{Request, Response, Status, transport::Server};
 
 pub mod inference {
     tonic::include_proto!("inference");
@@ -73,7 +73,6 @@ impl InferenceService for GpuWorker {
         Ok(Response::new(Box::pin(stream)))
     }
 }
-
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
