@@ -11,11 +11,15 @@ service InferenceService {
 // incoming request / tensor data
 message PredictRequest {
   repeated float tensor_data = 1;
+  string shm_name = 2;
+  uint64 shm_size = 3;
 }
 
 // outgoing response
 message PredictResponse{
   repeated float tensor_data = 1;
+  string shm_name = 2;
+  uint64 shm_size = 3;
 }
 
 // stream message
