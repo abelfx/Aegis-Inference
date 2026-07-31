@@ -1,10 +1,14 @@
+use std::pin::Pin;
+use std::time::Duration;
+use tokio_stream::Stream;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, transport::Server};
 
 pub mod inference {
     tonic::include_proto!("inference");
 }
 use inference::inference_service_server::{InferenceService, InferenceServiceServer};
-use inference::{PredictRequest, PredictResponse};
+use inference::{PredictRequest, PredictResponse, StreamChunk};
 
 #[derive(Default)]
 pub struct GpuWorker {}
@@ -31,6 +35,42 @@ impl InferenceService for GpuWorker {
         };
 
         Ok(Response::new(response))
+    }
+
+    type PredictStreamStream = Pin<Box<dyn Stream<Item = Result<StreamChunk, Status>> + Send>>;
+
+    async fn predict_stream(
+        &self,
+        request: Request<PredictRequest>,
+    ) -> Result<Response<Self::PredictStreamStream>, Status> {
+        let req_data = request.into_inner();
+        let chunk_size = 2;
+
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+
+        tokio::spawn(async move {
+            let chunks: Vec<&[f32]> = req_data.tensor_data.chunks(chunk_size).collect();
+            let total_chunks = chunks.len();
+
+            for (i, chunk) in chunks.into_iter().enumerate() {
+                let processed: Vec<f32> = chunk.iter().map(|x| x * 2.0).collect();
+                let is_final = i == total_chunks - 1;
+
+                tokio::time::sleep(Duration::from_millis(500)).await;
+
+                let stream_chunk = StreamChunk {
+                    tensor_data: processed,
+                    is_final,
+                };
+
+                if tx.send(Ok(stream_chunk)).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let stream = ReceiverStream::new(rx);
+        Ok(Response::new(Box::pin(stream)))
     }
 }
 

@@ -22,12 +22,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tensor_data: my_data,
     });
 
-    let response = client.predict(request).await?;
+    let mut stream = client.predict_stream(request).await?.into_inner();
 
-    println!(
-        "Received response from the server: {:?}",
-        response.into_inner().tensor_data
-    );
+    println!("Receiving streaming response...");
+    while let Some(chunk) = stream.message().await? {
+        println!(
+            "Got chunk: {:?} (is_final: {})",
+            chunk.tensor_data, chunk.is_final
+        );
+    }
 
     Ok(())
 }
